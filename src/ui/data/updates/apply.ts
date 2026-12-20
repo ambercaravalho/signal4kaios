@@ -41,10 +41,10 @@ function pauseForInstall(): Promise<void> {
   return signal.flushStorageWrites().catch((e: any) => dbg('update: storage flush failed ' + (e && e.message)));
 }
 
-function install(installer: Installer, path: string): Promise<void> {
+function install(installer: Installer, path: string, sha256: string): Promise<void> {
   setStep('installing');
   return pauseForInstall()
-    .then(() => withTimeout(installer.install(path), INSTALL_MS, 'install'))
+    .then(() => withTimeout(installer.install(path, sha256), INSTALL_MS, 'install'))
     .catch((e: any) => {
       dbg('update: ' + installer.name + ' install failed ' + (e && e.message));
       if (config.isConfigured()) ws.connect();
@@ -66,7 +66,7 @@ export function applyUpdate(info: UpdateInfo): Promise<UpdateOutcome> {
       detectInstaller().then((installer): Promise<UpdateOutcome> | UpdateOutcome => {
         dbg('update: saved ' + saved.name);
         if (!installer) return { kind: 'manual', file: saved.name };
-        return install(installer, saved.path).then(() => ({ kind: 'installed' }) as UpdateOutcome);
+        return install(installer, saved.path, info.sha256).then(() => ({ kind: 'installed' }) as UpdateOutcome);
       })
     )
     .then(

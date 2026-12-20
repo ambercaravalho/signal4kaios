@@ -8,7 +8,7 @@ export type InstallerName = 'sideload' | 'flipfull' | 'appscmd';
 export interface Installer {
   name: InstallerName;
   /** Install the ZIP at this absolute path over the app with the same origin. */
-  install(path: string): Promise<void>;
+  install(path: string, sha256: string): Promise<void>;
 }
 
 export type Probe = () => Promise<Installer>;
@@ -103,29 +103,31 @@ const sideload: Probe = async () => {
 };
 
 interface FlipfullBridge {
-  run(...words: string[]): Promise<unknown>;
+  run(...words: string[]): Promise<string>;
 }
 
 /** The origin Flipfull read from a staged ZIP's manifest. */
 export function stagedOrigin(reply: unknown): string {
-  const line = String(reply || '')
-    .split('\n')
-    .find((l) => l.indexOf('origin\t') === 0);
+  const lines = String(reply || '').split('\n');
+  const line = lines.find((l) => l.startsWith('origin\t'));
   return line ? line.slice('origin\t'.length).trim() : '';
 }
 
-/** Flipfull's bridge on the TCL Flip 4: it stages the ZIP, reports the app it contains, then installs that app. */
+/** Flipfull on the TCL Flip 4 must identify Beacon alone, then verify the staged ZIP before self-update. */
 const flipfull: Probe = async () => {
   for (const src of SESSION_SCRIPTS.concat(FLIPFULL_SCRIPT)) await loadScript(src);
   const bridge = pageGlobal<FlipfullBridge>('FlipfullBridge');
   if (!bridge || typeof bridge.run !== 'function') throw new Error('FlipfullBridge missing');
-  await bridge.run('installed');
+  const installed = (await bridge.run('installed')).trimEnd();
+  if (installed.includes('\n') || !installed.startsWith('app\t' + APP_ORIGIN + '\t')) throw new Error('Flipfull self-update unavailable for Beacon');
   return {
     name: 'flipfull',
-    install: async (path) => {
-      const origin = stagedOrigin(await bridge.run('stage-file', path));
+    install: async (path, sha256) => {
+      const staged = await bridge.run('stage-file', path);
+      const origin = stagedOrigin(staged);
       if (origin !== APP_ORIGIN) throw new Error('flipfull staged ' + (origin || 'an unknown app'));
-      await bridge.run('install', origin, 'sdcard');
+      if (!staged.split(/\r?\n/).includes('sha256\t' + sha256)) throw new Error('Flipfull staged checksum mismatch');
+      await bridge.run('self-update');
     },
   };
 };
